@@ -9,7 +9,6 @@ import { cartProductFromGroup, cartProductFromOfficialListing, summarizeCart, ty
 import { groupProductObservations, martTagFor, type MartType, type ProductCategory, type ProductGroup, type ProductObservationListing, type ProductSort } from "@/domain/product-browser";
 import type { OfficialProductCandidate } from "@/domain/official-product";
 import { findOfficialListingCandidate } from "@/domain/official-listing-candidate";
-import { formatKrw } from "@/domain/settlement";
 import { findPxProductNameReview } from "@/domain/px-product-name-review";
 import { useAdminAccess } from "@/hooks/use-admin-access";
 import { PublicReceiptRepository } from "@/repositories/public-receipt.repository";
@@ -222,7 +221,6 @@ export default function Home() {
   }, [adminLoading, isAdmin, navigate, page]);
   const cartSummary = useMemo(() => summarizeCart(cartProducts, lines), [cartProducts, lines]);
   const cartGroups = cartSummary.items;
-  const cartTotal = cartSummary.totalKrw;
   const cartQuantityTotal = cartSummary.totalQuantity;
   const officialCandidates = useMemo(() => (adminPageActive ? productGroups : []).map((group) => {
     const receiptCandidate = receiptObservationCandidate(group.latest);
@@ -312,7 +310,7 @@ export default function Home() {
     <main className={styles.main} id="main-content" tabIndex={-1}>
       {page === "products" && purchasedProductError && <p className={styles.error} role="alert">내 구매 상품을 불러오지 못했습니다. 앱을 다시 활성화하면 재시도합니다.</p>}
       {page === "products" && publicPriceError && <p className={styles.error} role="alert">{publicPriceError} 앱을 다시 활성화하면 재시도합니다.</p>}
-      {page === "home" && <><CarePlaces compact onOpen={() => navigate("care-places")} onRequireAuth={() => setAuthOpen(true)} authRevision={authRevision} /><ObservationHome groups={publicProductGroups} receiptCount={receipts.length} cart={{ count: cartGroups.length, quantity: cartQuantityTotal, total: cartTotal }} onProducts={() => openProducts()} onRestaurants={() => navigate("restaurants")} onMarkets={() => navigate("markets")} onCart={() => navigate("cart")} onTrend={setTrendGroup} /></>}
+      {page === "home" && <><CarePlaces compact onOpen={() => navigate("care-places")} onRequireAuth={() => setAuthOpen(true)} authRevision={authRevision} /><ObservationHome groups={publicProductGroups} receiptCount={receipts.length} cart={{ count: cartGroups.length, quantity: cartQuantityTotal }} onProducts={() => openProducts()} onRestaurants={() => navigate("restaurants")} onMarkets={() => navigate("markets")} onCart={() => navigate("cart")} onTrend={setTrendGroup} /></>}
       {page === "care-places" && <CarePlaces onRequireAuth={() => setAuthOpen(true)} authRevision={authRevision} />}
       {page === "restaurants" && <RestaurantBrowser selectedRestaurant={selectedRestaurant} selectedRestaurantMenuId={selectedRestaurantMenuId} onSelectRestaurant={(restaurantId) => navigate("restaurants", { selectedRestaurant: restaurantId, replace: restaurantId === null })} onClearMenuIdentity={() => navigate("restaurants", { replace: true })} />}
       {page === "products" && <ProductBrowser groups={productGroups} query={query} setQuery={setQuery} category={category} setCategory={setCategory} martType={martType} setMartType={setMartType} selectedStore={selectedStore} setSelectedStore={setSelectedStore} sort={sort} setSort={setSort} authRevision={authRevision} selectedStoreProductId={selectedStoreProductId} selectedCatalogProductId={selectedCatalogProductId} onClearIdentity={() => navigate("products", { replace: true })} onAdd={openCartModal} onTrend={setTrendGroup} onOpenStore={(store) => navigate("markets", { selectedMarket: store })} onOpenOrderCapture={() => navigate("order-capture")} onOpenInformationInbox={() => navigate("information-inbox")} />}
@@ -326,7 +324,7 @@ export default function Home() {
     </main>
 
     <footer className={styles.footer}><strong>PriceTrace.</strong><span>출처가 있는 가격, 근거가 있는 비교.</span><a href="https://www.figma.com/community/file/1166831539721848736" target="_blank" rel="noreferrer">Icons by 480 Design · CC BY 4.0</a></footer>
-    {page !== "cart" && <FloatingCartButton quantity={cartQuantityTotal} total={cartTotal} onOpen={() => navigate("cart")} />}
+    {page !== "cart" && <FloatingCartButton quantity={cartQuantityTotal} onOpen={() => navigate("cart")} />}
     <nav className={`${styles.mobileNav} ${styles.brandHallMobileNav}`} aria-label="모바일 주요 메뉴">
       <button className={page === "home" ? styles.mobileNavActive : ""} aria-current={page === "home" ? "page" : undefined} onClick={() => navigate("home")}><Icon name="home" size={22} />홈</button>
       <button className={page === "restaurants" ? styles.mobileNavActive : ""} aria-current={page === "restaurants" ? "page" : undefined} onClick={() => navigate("restaurants")}><Icon name="restaurant" size={22} />음식점</button>
@@ -343,14 +341,12 @@ export default function Home() {
   </div>;
 }
 
-function FloatingCartButton({ quantity, total, onOpen }: { quantity: number; total: number; onOpen: () => void }) {
-  const totalLabel = formatKrw(total);
+function FloatingCartButton({ quantity, onOpen }: { quantity: number; onOpen: () => void }) {
   const accessibleLabel = quantity > 0
-    ? `장바구니 열기, 담긴 아이템 ${quantity}개, 총합 ${totalLabel}`
+    ? `장바구니 열기, 담긴 아이템 ${quantity}개`
     : "장바구니 열기, 담긴 아이템 0개";
 
   return <button type="button" className={styles.floatingCart} onClick={onOpen} aria-label={accessibleLabel}>
-    {quantity > 0 && <span className={styles.floatingCartTotal} aria-hidden="true"><small>총합</small><strong>{totalLabel}</strong></span>}
     <span className={styles.floatingCartIcon} aria-hidden="true">
       <svg viewBox="0 0 24 24" focusable="false">
         <path d="M3 4h2.2l1.9 9.1a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 1.9-1.4L20.5 7H6.1M9.5 19a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm8 0a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" />

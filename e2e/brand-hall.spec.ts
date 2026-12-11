@@ -170,6 +170,9 @@ test("admin manages explicit parents and aliases without direct table writes", a
   await page.goto("/PriceTrace?view=admin");
   await page.getByRole("tab", { name: "브랜드 관리", exact: true }).click();
   const panel = page.getByRole("region", { name: "브랜드 관리", exact: true });
+  const saved = panel.getByRole("status").and(
+    panel.getByText("브랜드를 저장했습니다.", { exact: true }),
+  );
   await panel.getByRole("button", { name: /^더단백/ }).filter({ has: page.getByText("더단백", { exact: true }) }).click();
   const picker = panel.getByRole("combobox", { name: "상위 브랜드", exact: true });
   await expect(picker.locator(`option[value="${uuid(2)}"]`)).toHaveCount(0);
@@ -177,7 +180,7 @@ test("admin manages explicit parents and aliases without direct table writes", a
   await picker.selectOption(uuid(4));
   await panel.getByLabel("브랜드명", { exact: true }).fill("더단백 수정");
   await panel.getByRole("button", { name: "브랜드 저장", exact: true }).click();
-  await expect(panel.getByRole("status")).toHaveText("브랜드를 저장했습니다.");
+  await expect(saved).toBeVisible();
   expect(mutations[0]).toMatchObject({ rpc: "admin_save_brand_v1", args: { p_brand_id: uuid(2), p_parent_brand_id: uuid(4), p_canonical_name: "더단백 수정" } });
   await panel.getByLabel("새 별칭", { exact: true }).fill("New Alias");
   await panel.getByRole("button", { name: "별칭 추가", exact: true }).click();
@@ -205,7 +208,7 @@ test("admin manages explicit parents and aliases without direct table writes", a
   await page.screenshot({ path: info.outputPath("brand-admin-editor-mobile.png"), fullPage: false });
   await panel.getByLabel("브랜드명", { exact: true }).fill("관리자 신규 브랜드");
   await panel.getByRole("button", { name: "브랜드 저장", exact: true }).click();
-  await expect(panel.getByRole("status")).toHaveText("브랜드를 저장했습니다.");
+  await expect(saved).toBeVisible();
   expect(mutations.at(-1)).toMatchObject({ rpc: "admin_save_brand_v1", args: { p_brand_id: null, p_parent_brand_id: null } });
   await panel.getByRole("button", { name: /^빙그레/ }).click();
   await expect(panel.getByLabel("브랜드명", { exact: true })).toBeFocused();
