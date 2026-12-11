@@ -258,31 +258,32 @@ test("공개 관측 상품을 보여 주고 새로고침 뒤에도 장바구니�
   await expect(addButton).toBeFocused();
 
   const filledFloatingCart = page.getByRole("button", {
-    name: "장바구니 열기, 담긴 아이템 3개, 총합 6,090원",
+    name: "장바구니 열기, 담긴 아이템 3개",
     exact: true,
   });
   await expect(filledFloatingCart).toBeVisible();
-  await expect(filledFloatingCart).toContainText("총합");
-  await expect(filledFloatingCart).toContainText("6,090원");
+  await expect(filledFloatingCart).not.toContainText("총합");
+  await expect(filledFloatingCart).not.toContainText("6,090원");
   await filledFloatingCart.click();
   await expect(filledFloatingCart).toHaveCount(0);
 
-  const cartSummary = page.getByRole("complementary", { name: "장바구니 합계" });
+  const cartSummary = page.getByRole("complementary", { name: "장바구니 요약" });
   await expect(cartSummary).toContainText("총 3개");
-  await expect(cartSummary).toContainText("6,090원");
-  await expect(page.getByRole("article").filter({ hasText: "최근 관측가 (2026-07-14)" })).toBeVisible();
+  await expect(cartSummary).not.toContainText("원");
+  const cartLine = page.getByRole("article").filter({ hasText: "최근 관측가 (2026-07-14)" });
+  await expect(cartLine).toContainText("6,090원");
   const cartQuantityInput = page.getByRole("spinbutton", { name: `${productName} 수량` });
   await cartQuantityInput.fill("1.5");
   await expect(cartQuantityInput).toHaveValue("1");
   await expect(cartSummary).toContainText("총 1개");
-  await expect(cartSummary).toContainText("2,030원");
+  await expect(cartLine).toContainText("2,030원");
 
   await page.reload();
   await page
     .getByRole("navigation", { name: "주요 메뉴" })
     .getByRole("button", { name: "장바구니 1" })
     .click();
-  await expect(page.getByRole("complementary", { name: "장바구니 합계" })).toContainText("총 1개");
+  await expect(page.getByRole("complementary", { name: "장바구니 요약" })).toContainText("총 1개");
 });
 
 test("큰 대표 이미지도 상품 이름 위의 이미지 영역을 벗어나지 않는다", async ({ page }) => {

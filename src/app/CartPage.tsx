@@ -6,13 +6,13 @@ import { ProductImage } from "./ProductImage";
 import styles from "./page.module.css";
 
 export function CartPage({ products, lines, onQuantityChange, onRemove, onClear, onBrowse }: { products: CartProduct[]; lines: Record<string, number>; onQuantityChange: (id: string, quantity: number) => void; onRemove: (id: string) => void; onClear: () => void; onBrowse: () => void }) {
-  const { items, quantities, totalKrw: total, totalQuantity } = summarizeCart(products, lines);
+  const { items, quantities, totalQuantity } = summarizeCart(products, lines);
   return <section className={styles.browser}>
     <div className={styles.browserHead}>
       <div>
         <p className={styles.kicker}>YOUR PICKS</p>
         <h1>장바구니</h1>
-        <p>영수증 관측가와 공식 사이트 표시가를 기준으로 예상 금액을 계산합니다.</p>
+        <p>상품별 가격과 판매처, 관측일을 확인하세요.</p>
       </div>
       {items.length > 0 && <button type="button" className={styles.clearCartButton} onClick={() => { if (window.confirm("장바구니의 모든 상품을 삭제할까요?")) onClear(); }}>전체 비우기</button>}
     </div>
@@ -43,9 +43,8 @@ export function CartPage({ products, lines, onQuantityChange, onRemove, onClear,
           </article>;
         })}
       </div>}
-    {items.length > 0 && <aside className={styles.cartSummary} aria-label="장바구니 합계">
+    {items.length > 0 && <aside className={styles.cartSummary} aria-label="장바구니 요약">
       <span>{items.length}개 상품 · 총 {totalQuantity}개</span>
-      <span>예상 합계 <strong>{formatKrw(total)}</strong></span>
       <small>영수증 관측가와 공식 사이트 표시가 기준이며 현재 판매가는 달라질 수 있습니다.</small>
     </aside>}
   </section>;

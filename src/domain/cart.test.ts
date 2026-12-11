@@ -53,13 +53,13 @@ function standardProductGroup() {
 
 describe("cart products", () => {
   it("converts a standard product card's concrete observation into a receipt-sourced cart product", () => {
-    const group = standardProductGroup();
+    const group = { ...standardProductGroup(), storeLabel: "test store, another seller" };
 
     expect(cartProductFromGroup(group)).toMatchObject({
       id: group.id,
       productName: group.productName,
       sourceProductCode: group.sourceProductCode,
-      storeLabel: group.storeLabel,
+      storeLabel: group.latest.storeLabel,
       category: group.category,
       priceKrw: group.latestPriceKrw,
       priceObservedAt: group.latest.observedAt,
@@ -93,14 +93,12 @@ describe("cart products", () => {
         [receiptProduct.id]: 2,
         [officialProduct.id]: 3,
       },
-      totalKrw: 6_600,
       totalQuantity: 5,
     });
 
     expect(summarizeCart([receiptProduct], { [receiptProduct.id]: 1.5 })).toEqual({
       items: [receiptProduct],
       quantities: { [receiptProduct.id]: 1 },
-      totalKrw: 1_500,
       totalQuantity: 1,
     });
   });

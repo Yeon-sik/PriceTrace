@@ -16,7 +16,6 @@ export type CartProduct = {
 export type CartSummary = {
   items: CartProduct[];
   quantities: Record<string, number>;
-  totalKrw: number;
   totalQuantity: number;
 };
 
@@ -40,7 +39,6 @@ export function summarizeCart(
   return {
     items,
     quantities,
-    totalKrw: items.reduce((sum, product) => sum + product.priceKrw * quantities[product.id], 0),
     totalQuantity: items.reduce((sum, product) => sum + quantities[product.id], 0),
   };
 }
@@ -50,7 +48,7 @@ export function cartProductFromGroup(group: ProductGroup): CartProduct {
     id: group.id,
     productName: group.productName,
     sourceProductCode: group.sourceProductCode,
-    storeLabel: group.storeLabel,
+    storeLabel: group.latest.storeLabel,
     category: group.category,
     priceKrw: group.latestPriceKrw,
     priceObservedAt: group.latest.observedAt,
