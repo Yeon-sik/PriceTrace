@@ -32,9 +32,10 @@ export class OrderProductLinkRequestRepository {
     return data.user.id;
   }
 
-  async submit(input: OrderProductLinkRequestInput) {
+  async submit(input: OrderProductLinkRequestInput, expectedUserId: string) {
     const request = OrderProductLinkRequestInputSchema.parse(input);
     const userId = await this.currentUserId();
+    if (userId !== expectedUserId) throw new Error("계정이 변경되었습니다. 다시 요청하세요.");
     const insertRow = {
       user_id: userId,
       client_request_id: request.clientRequestId,
@@ -54,7 +55,7 @@ export class OrderProductLinkRequestRepository {
       .insert(insertRow)
       .select("*")
       .single();
-    if (!result.error) return OrderProductLinkRequestRowSchema.parse(result.data);
+    if (!result.error) return this.ownedRequest(result.data, userId);
 
     if (result.error.code === "23505") {
       const existing = await this.client
@@ -63,19 +64,26 @@ export class OrderProductLinkRequestRepository {
         .eq("user_id", userId)
         .eq("request_fingerprint", request.requestFingerprint)
         .single();
-      if (!existing.error) return OrderProductLinkRequestRowSchema.parse(existing.data);
+      if (!existing.error) return this.ownedRequest(existing.data, userId);
     }
     throw new Error(errorMessage(result.error, "상품 연결 검토 요청을 보내지 못했습니다."));
   }
 
+  private ownedRequest(value: unknown, owner: string) {
+    const row = OrderProductLinkRequestRowSchema.parse(value);
+    if (row.user_id !== owner) throw new Error("요청의 소유 계정이 일치하지 않습니다.");
+    return row;
+  }
+
   async loadMine(): Promise<OrderProductLinkRequestRow[]> {
-    await this.currentUserId();
+    const userId = await this.currentUserId();
     const { data, error } = await this.client
       .from("order_product_link_requests")
       .select("*")
+      .eq("user_id", userId)
       .order("created_at", { ascending: false });
     if (error) throw new Error(errorMessage(error, "상품 연결 요청 내역을 불러오지 못했습니다."));
-    return z.array(OrderProductLinkRequestRowSchema).parse(data ?? []);
+    return (data ?? []).map(row => this.ownedRequest(row, userId));
   }
 
   async withdraw(id: string) {

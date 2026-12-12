@@ -7,6 +7,7 @@ export function getSupabaseBrowserClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) return null;
-  browserClient ??= createBrowserClient(url, key);
+  // The SSR default singleton is shared across projects. Cache only in this module.
+  browserClient ??= createBrowserClient(url, key, { isSingleton: false });
   return browserClient;
 }

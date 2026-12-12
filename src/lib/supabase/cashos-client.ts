@@ -15,6 +15,6 @@ export function getCashOsSupabaseBrowserClient() {
   const key = process.env.NEXT_PUBLIC_CASHOS_SUPABASE_PUBLISHABLE_KEY
     ?? process.env.NEXT_PUBLIC_CASHOS_SUPABASE_ANON_KEY;
   if (!url || !key) return null;
-  cashOsBrowserClient ??= createBrowserClient(url, key);
+  cashOsBrowserClient ??= createBrowserClient(url, key, { isSingleton: false });
   return cashOsBrowserClient;
 }
