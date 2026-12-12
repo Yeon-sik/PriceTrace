@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { verifyOcrComponentContract } from "./verify-ocr-component-contract.mjs";
 import { verifyArDemoBarcodeRegistration } from "./verify-ar-demo-barcode-registration.mjs";
-import { verifyInformationInbox } from "./verify-information-inbox.mjs";
+import { verifyInformationInbox, verifyTitleMigration } from "./verify-information-inbox.mjs";
 import { verifyInformationProjection } from "./verify-information-projection.mjs";
 import { verifyInformationSellerReview } from "./verify-information-seller-review.mjs";
 
@@ -86,6 +86,9 @@ try {
       baselineChecked = true;
     }
     let sql = readSql("migrations", file);
+    if (file === "20261212181000_information_title_validation.sql") {
+      await verifyTitleMigration(db, root, sql);
+    }
     if (file === "20260911160000_product_candidate_order_history_ocr_fields.sql") {
       // The historical qualified POSITION syntax is invalid PostgreSQL.
       // Accommodate it only in this in-memory bootstrap, never in source files.

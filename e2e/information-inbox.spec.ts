@@ -98,6 +98,10 @@ async function importRecord(page: Page, text: string) {
 
 test("private import, duplicate, conflict, export and account isolation", async ({ page }) => {
   const rows = await prepare(page);
+  await page.getByLabel("정보 파일 가져오기").setInputFiles({ name: "cancel.json", mimeType: "application/json", buffer: Buffer.from(raw) });
+  await page.getByRole("button", { name: "취소", exact: true }).click();
+  await expect(page.getByRole("button", { name: "확인한 기록 가져오기", exact: true })).toHaveCount(0);
+  expect(rows).toHaveLength(0);
   await importRecord(page, raw);
   await expect(page.getByRole("status")).toHaveText("내 비공개 보관함에 저장했습니다.");
   expect(rows).toHaveLength(1);
@@ -105,7 +109,9 @@ test("private import, duplicate, conflict, export and account isolation", async 
   await expect(page.locator("pre")).toContainText("90071992547409931234567890");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "원본 JSON 내보내기" }).click();
-  expect(readFileSync((await (await download).path())!, "utf8")).toBe(raw);
+  const exported = readFileSync((await (await download).path())!);
+  expect(exported.toString("utf8")).toBe(raw);
+  expect(createHash("sha256").update(exported).digest("hex")).toBe(createHash("sha256").update(raw).digest("hex"));
   await expect(page.getByRole("status")).toContainText("내보내기를 완료했습니다");
   await page.getByRole("combobox", { name: "검토 상태", exact: true }).selectOption("reviewed");
   await expect(page.getByRole("combobox", { name: "검토 상태", exact: true })).toHaveValue("reviewed");
