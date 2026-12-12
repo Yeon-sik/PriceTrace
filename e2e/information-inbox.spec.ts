@@ -98,12 +98,15 @@ async function importRecord(page: Page, text: string) {
 
 test("private import, duplicate, conflict, export and account isolation", async ({ page }) => {
   const rows = await prepare(page);
+  const inbox = page.getByRole("region", { name: "내 정보 보관함", exact: true });
+  // The price preview can report its own loading status alongside the inbox notice.
+  const notices = inbox.getByRole("status");
   await page.getByLabel("정보 파일 가져오기").setInputFiles({ name: "cancel.json", mimeType: "application/json", buffer: Buffer.from(raw) });
   await page.getByRole("button", { name: "취소", exact: true }).click();
   await expect(page.getByRole("button", { name: "확인한 기록 가져오기", exact: true })).toHaveCount(0);
   expect(rows).toHaveLength(0);
   await importRecord(page, raw);
-  await expect(page.getByRole("status")).toHaveText("내 비공개 보관함에 저장했습니다.");
+  await expect(notices.filter({ hasText: "내 비공개 보관함" })).toHaveText("내 비공개 보관함에 저장했습니다.");
   expect(rows).toHaveLength(1);
   await page.getByRole("button", { name: new RegExp(fixture.title) }).click();
   await expect(page.locator("pre")).toContainText("90071992547409931234567890");
@@ -112,18 +115,19 @@ test("private import, duplicate, conflict, export and account isolation", async 
   const exported = readFileSync((await (await download).path())!);
   expect(exported.toString("utf8")).toBe(raw);
   expect(createHash("sha256").update(exported).digest("hex")).toBe(createHash("sha256").update(raw).digest("hex"));
-  await expect(page.getByRole("status")).toContainText("내보내기를 완료했습니다");
+  await expect(notices.filter({ hasText: "내보내기" })).toContainText("내보내기를 완료했습니다");
   await page.getByRole("combobox", { name: "검토 상태", exact: true }).selectOption("reviewed");
   await expect(page.getByRole("combobox", { name: "검토 상태", exact: true })).toHaveValue("reviewed");
   await importRecord(page, raw);
-  await expect(page.getByRole("status")).toContainText("중복 저장하지 않았습니다"); expect(rows).toHaveLength(1);
+  await expect(notices.filter({ hasText: "이미 보관된 같은 기록" })).toContainText("중복 저장하지 않았습니다");
+  expect(rows).toHaveLength(1);
   await importRecord(page, raw.replace(fixture.title, "충돌하는 변경"));
-  await expect(page.getByRole("region", { name: "내 정보 보관함", exact: true }).getByRole("alert")).toContainText("같은 ID"); expect(rows).toHaveLength(1);
+  await expect(inbox.getByRole("alert")).toContainText("같은 ID"); expect(rows).toHaveLength(1);
   await page.getByRole("button", { name: "취소", exact: true }).click();
   await page.getByLabel("정보 파일 가져오기").setInputFiles({ name: "foreign.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(vectors.accepted[0].record)) });
-  await expect(page.getByRole("region", { name: "내 정보 보관함", exact: true }).getByRole("alert")).toContainText("pricetrace 소유 정보"); expect(rows).toHaveLength(1);
+  await expect(inbox.getByRole("alert")).toContainText("pricetrace 소유 정보"); expect(rows).toHaveLength(1);
   await page.getByLabel("정보 파일 가져오기").setInputFiles({ name: "bad-utf8.json", mimeType: "application/json", buffer: Buffer.from([0xc3, 0x28]) });
-  await expect(page.getByRole("region", { name: "내 정보 보관함", exact: true }).getByRole("alert")).toBeVisible();
+  await expect(inbox.getByRole("alert")).toBeVisible();
   expect(rows).toHaveLength(1);
   await page.reload();
   await page.getByRole("button", { name: new RegExp(fixture.title) }).click();
