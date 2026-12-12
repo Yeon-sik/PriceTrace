@@ -30,10 +30,6 @@ Migration: `supabase/migrations/20261106122747_pricetrace_information_inbox.sql`
 
 Forward validation fix: `supabase/migrations/20261106131954_reject_duplicate_information_keys.sql`. This replaces the canonical helper's duplicate-key guard without changing the previously applied migration, table data, function grants, or fingerprints of valid records. Both RPC and direct table insertion invoke the guard.
 
-The source migration `20261212181000_information_title_validation.sql` aligns the database title check with the existing PRIC client. Blank titles follow JavaScript trim semantics. The 200-unit limit counts UTF-16 code units, including two for a supplementary character. The source text stays unchanged. This is a receiver compatibility rule for PRIC. The shared PARSE contract and other receivers remain unchanged.
-
-The migration takes a non-waiting write lock and rechecks the current inbox in one transaction. It stops on a different validator, incomplete visibility, or incompatible stored rows. Review the conflict separately and preserve the original payload. The local PGlite test checks both rollback with an incompatible record and preservation of a valid record. Repository tests do not establish hosted deployment.
-
 `ingest_pricetrace_information_record_v1(p_payload_text text, p_expected_user_id uuid)` runs as the caller and checks the expected signed-in identity before inserting. This closes an account-switch race between client preparation and submission. Ownership still comes from `auth.uid()`; the expected ID cannot grant access.
 
 RLS limits reads/inserts/state updates to `auth.uid() = user_id`. Anonymous and PUBLIC roles have no grants. Authenticated users can insert only `user_id`, `record_id`, `payload_text`, update only `state`, and cannot delete or replace a payload. CHECK validation applies even to direct table inserts. There are no `SECURITY DEFINER` functions in this migration.
