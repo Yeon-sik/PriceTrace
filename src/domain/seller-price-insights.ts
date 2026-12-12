@@ -12,8 +12,10 @@ export type SellerPricePoint = {
   source: PricePointSource;
 };
 
-export type SellerPriceSummary = {
+export type SellerPriceSummary<T extends SellerPricePoint = SellerPricePoint> = {
+  sellerKey: string;
   sellerLabel: string;
+  latestPoint: T;
   latestPriceKrw: number;
   latestObservedAt: string;
   previousPriceKrw: number | null;
@@ -27,20 +29,32 @@ export type SellerPriceSummary = {
   sources: PricePointSource[];
 };
 
-type PriceSnapshot = SellerPricePoint & { sourceCount: number };
+function pricePointSellerKey(point: SellerPricePoint) {
+  return sellerIdentityKey({ sellerKey: point.sellerKey, storeLabel: point.sellerLabel });
+}
+
+export function orderedSellerPoints(points: SellerPricePoint[], sellerKey: string) {
+  return points
+    .filter((point) => pricePointSellerKey(point) === sellerKey)
+    .sort((left, right) => left.observedAt.localeCompare(right.observedAt));
+}
+
+export function mergeTrendPoints(local: SellerPricePoint[], remote: SellerPricePoint[]) {
+  const key = (point: SellerPricePoint) => JSON.stringify([pricePointSellerKey(point), point.observedAt, point.priceKrw]);
+  const seen = new Set(local.map(key));
+  return [...local, ...remote.filter((point) => !seen.has(key(point)))];
+}
 
 function isHighConfidence(confidence: Confidence | null) {
   return confidence === "high" || confidence === "user_verified";
 }
 
-function snapshotsForSeller(points: SellerPricePoint[]) {
-  const byObservedAt = new Map<string, PriceSnapshot>();
+function snapshotsForSeller<T extends SellerPricePoint>(points: T[]) {
+  const byObservedAt = new Map<string, T>();
   for (const point of points) {
     const existing = byObservedAt.get(point.observedAt);
     if (!existing || point.priceKrw < existing.priceKrw) {
-      byObservedAt.set(point.observedAt, { ...point, sourceCount: (existing?.sourceCount ?? 0) + 1 });
-    } else {
-      existing.sourceCount += 1;
+      byObservedAt.set(point.observedAt, point);
     }
   }
   return [...byObservedAt.values()].sort((left, right) => left.observedAt.localeCompare(right.observedAt));
@@ -53,15 +67,15 @@ function snapshotsForSeller(points: SellerPricePoint[]) {
  * 기록된 최저가를 대표값으로 사용한다. 판매처 순위는 역대 최저가가 아니라
  * 각 판매처의 최신 스냅샷끼리만 비교한다.
  */
-export function summarizeSellerPrices(points: SellerPricePoint[]): SellerPriceSummary[] {
-  const bySeller = new Map<string, SellerPricePoint[]>();
+export function summarizeSellerPrices<T extends SellerPricePoint>(points: T[]): SellerPriceSummary<T>[] {
+  const bySeller = new Map<string, T[]>();
   for (const point of points) {
     if (!point.sellerLabel.trim() || !Number.isInteger(point.priceKrw) || point.priceKrw < 0) continue;
-    const key = sellerIdentityKey({ sellerKey: point.sellerKey, storeLabel: point.sellerLabel });
+    const key = pricePointSellerKey(point);
     bySeller.set(key, [...(bySeller.get(key) ?? []), point]);
   }
 
-  return [...bySeller.values()].map((sellerPoints) => {
+  return [...bySeller.entries()].map(([sellerKey, sellerPoints]) => {
     const snapshots = snapshotsForSeller(sellerPoints);
     const latest = snapshots.at(-1)!;
     const sellerLabel = latest.sellerLabel.trim();
@@ -73,7 +87,9 @@ export function summarizeSellerPrices(points: SellerPricePoint[]): SellerPriceSu
     const prices = sellerPoints.map((point) => point.priceKrw);
 
     return {
+      sellerKey,
       sellerLabel,
+      latestPoint: latest,
       latestPriceKrw: latest.priceKrw,
       latestObservedAt: latest.observedAt,
       previousPriceKrw,

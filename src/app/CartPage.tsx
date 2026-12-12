@@ -1,6 +1,6 @@
 "use client";
 
-import { summarizeCart, type CartProduct } from "@/domain/cart";
+import { cartPriceLabels, summarizeCart, type CartProduct } from "@/domain/cart";
 import { formatKrw } from "@/domain/settlement";
 import { ProductImage } from "./ProductImage";
 import styles from "./page.module.css";
@@ -24,7 +24,7 @@ export function CartPage({ products, lines, onQuantityChange, onRemove, onClear,
       </div>
       : <div className={styles.cartRows}>
         {items.map((product) => {
-          const priceLabel = product.priceSource === "official-channel" ? "공식 표시가" : "최근 관측가";
+          const priceLabel = cartPriceLabels[product.priceSource];
           const quantity = quantities[product.id];
           const observedDate = product.priceObservedAt.slice(0, 10);
           return <article key={product.id}>
@@ -45,7 +45,7 @@ export function CartPage({ products, lines, onQuantityChange, onRemove, onClear,
       </div>}
     {items.length > 0 && <aside className={styles.cartSummary} aria-label="장바구니 요약">
       <span>{items.length}개 상품 · 총 {totalQuantity}개</span>
-      <small>영수증 관측가와 공식 사이트 표시가 기준이며 현재 판매가는 달라질 수 있습니다.</small>
+      <small>영수증 관측가, 공개 가격 관측 또는 공식 사이트 표시가를 기준으로 하며 현재 판매가는 달라질 수 있습니다.</small>
     </aside>}
   </section>;
 }

@@ -9,8 +9,14 @@ export type CartProduct = {
   category: ProductCategory;
   priceKrw: number;
   priceObservedAt: string;
-  priceSource: "receipt-observation" | "official-channel";
+  priceSource: "receipt-observation" | "public-price" | "official-channel";
   imageUrl?: string;
+};
+
+export const cartPriceLabels: Record<CartProduct["priceSource"], string> = {
+  "receipt-observation": "최근 관측가",
+  "public-price": "공개 가격 관측",
+  "official-channel": "공식 표시가",
 };
 
 export type CartSummary = {
@@ -52,7 +58,7 @@ export function cartProductFromGroup(group: ProductGroup): CartProduct {
     category: group.category,
     priceKrw: group.latestPriceKrw,
     priceObservedAt: group.latest.observedAt,
-    priceSource: "receipt-observation",
+    priceSource: group.latest.catalogNamespace === "public-price" ? "public-price" : "receipt-observation",
     imageUrl: group.officialProduct?.imageUrl,
   };
 }

@@ -58,14 +58,18 @@ export function StandardProductDetailModal({
     initialFocusRef: closeButtonRef,
     canCloseOnEscape: () => !nutritionOpenRef.current && !trendItemRef.current,
   });
-  const sellerOffers = useMemo(() => summarizeSellerPrices(standard.items.map((item) => ({
-    sellerKey: item.sellerKey,
-    sellerLabel: item.storeLabel,
-    observedAt: item.latest.observedAt,
-    priceKrw: item.unitPriceKrw,
-    confidence: item.latest.item.confidence,
-    source: item.latest.source ?? "receipt",
-  }))), [standard.items]);
+  const bestOffer = useMemo(() => summarizeSellerPrices(standard.items
+    .filter((item) => item.unitPriceLabel === standard.unitPriceLabel)
+    .map((item) => ({
+      sellerKey: item.latest.sellerKey,
+      sellerLabel: item.latest.storeLabel,
+      observedAt: item.latest.observedAt,
+      priceKrw: item.unitPriceKrw,
+      confidence: item.latest.item.confidence,
+      source: item.latest.source ?? "receipt",
+      packagePriceKrw: item.latestPriceKrw,
+      packageLabel: item.packageLabel,
+    })))[0], [standard.items, standard.unitPriceLabel]);
   const nutritionCatalogProductIds = useMemo(
     () => [...new Set([
       ...(manufacturerProduct ? [manufacturerProduct.catalog_product_id] : []),
@@ -80,7 +84,6 @@ export function StandardProductDetailModal({
       item.catalogProductId, { id: item.catalogProductId, label: `${item.productName} · ${item.packageLabel}` },
     ])).values()];
   const purchaseCatalogId = purchaseVariants.length === 1 ? purchaseVariants[0].id : selectedCatalogId;
-  const lowestItem = useMemo(() => [...standard.items].sort((left, right) => left.unitPriceKrw - right.unitPriceKrw || right.latest.observedAt.localeCompare(left.latest.observedAt))[0] ?? null, [standard.items]);
 
   if (trendItem) return <PriceTrendModal group={trendItem} onClose={onClose} onBack={() => setTrendItem(null)} onOpenStore={onOpenStore} />;
 
@@ -115,16 +118,16 @@ export function StandardProductDetailModal({
           onChange={onPurchaseConnectionChanged}
         />}
 
-        {sellerOffers.length > 0 && <section className={styles.standardSellerComparison} aria-labelledby="standard-seller-comparison-title">
+        {bestOffer && <section className={styles.standardSellerComparison} aria-labelledby="standard-seller-comparison-title">
           <div className={styles.sectionHeading}>
             <div><h3 id="standard-seller-comparison-title">판매처별 최근 단위가격</h3></div>
           </div>
           <div className={styles.cheapestSellerCallout}>
             <span>기록상 최저 판매처</span>
-            <strong>{sellerOffers[0].sellerLabel}</strong>
-            <b>{standard.unitPriceLabel} {formatKrw(sellerOffers[0].latestPriceKrw)}</b>
-            {lowestItem && <small>판매가 {formatKrw(lowestItem.latestPriceKrw)} · {lowestItem.packageLabel}</small>}
-            <small>{sellerOffers[0].latestObservedAt} 관측</small>
+            <strong>{bestOffer.sellerLabel}</strong>
+            <b>{standard.unitPriceLabel} {formatKrw(bestOffer.latestPriceKrw)}</b>
+            <small>판매가 {formatKrw(bestOffer.latestPoint.packagePriceKrw)} · {bestOffer.latestPoint.packageLabel}</small>
+            <small>{bestOffer.latestObservedAt} 관측</small>
           </div>
         </section>}
 
