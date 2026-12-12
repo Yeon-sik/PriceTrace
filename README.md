@@ -47,7 +47,7 @@ npm.cmd run test:e2e
 
 ## 배포와 검증 범위
 
-`main` push 시 GitHub Actions가 Next.js 정적 산출물을 [GitHub Pages](https://yeon-sik.github.io/PriceTrace/)에 배포하도록 설정되어 있습니다. 정적 공개 데이터 화면과 Supabase가 필요한 인증·관리자·비공개 조회는 검증 경계가 다릅니다. 로컬 build, migration 파일, 또는 과거 배포 이력만으로 현재 원격 RPC·RLS·관리자 흐름이 검증되었다고 보지 않습니다.
+`main` push 시 GitHub Actions가 Next.js 정적 산출물을 [GitHub Pages](https://yeon-sik.github.io/PRIC/)에 배포합니다. 웹 빌드는 저장소 이름을 기본 경로로 사용하며 로컬 빌드에서는 `/PRIC`을 기본값으로 사용합니다. 개발 서버는 `/PriceTrace`, Android는 루트 경로를 유지합니다. 정적 공개 데이터 화면과 Supabase가 필요한 인증·관리자·비공개 조회는 검증 경계가 다릅니다. 로컬 build, migration 파일, 또는 과거 배포 이력만으로 현재 원격 RPC·RLS·관리자 흐름이 검증되었다고 보지 않습니다.
 
 ## 관련 문서
 
