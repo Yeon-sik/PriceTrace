@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cartProductFromGroup, cartProductFromOfficialListing, normalizeCartQuantity, summarizeCart } from "./cart";
+import { cartPriceLabels, cartProductFromGroup, cartProductFromOfficialListing, normalizeCartQuantity, summarizeCart } from "./cart";
 import type { PublicOfficialChannelListing } from "./public-official-channel-catalog";
 import { groupProductObservations, type ProductObservationListing } from "./product-browser";
 import type { ReceiptItem } from "./types";
@@ -77,6 +77,19 @@ describe("cart products", () => {
       priceObservedAt: "2026-08-05T00:00:00.000Z",
       priceSource: "official-channel",
     });
+  });
+
+  it("keeps an approved public price separate from a public receipt when restoring cart quantities", () => {
+    const receipt = { ...standardProductGroup().latest, source: "public" as const };
+    const approved = { ...receipt, id: "public-price:1", catalogNamespace: "public-price", catalogProductId: "catalog-1", sellerKey: "public-store:1" };
+    const groups = groupProductObservations([receipt, approved]);
+    const quantities = { [groups[0].id]: 2, [groups[1].id]: 1 };
+    const cart = summarizeCart(groups.map(cartProductFromGroup), quantities);
+
+    expect(cart.items.map((item) => item.priceSource)).toEqual(["receipt-observation", "public-price"]);
+    expect(cartPriceLabels[cart.items[1].priceSource]).toBe("공개 가격 관측");
+    expect(cart.quantities).toEqual(quantities);
+    expect(cart.totalQuantity).toBe(3);
   });
 
   it("summarizes only positive integer cart lines from one shared selector", () => {

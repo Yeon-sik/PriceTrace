@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import type { ProductGroup } from "@/domain/product-browser";
 import {
+  mergeTrendPoints,
+  orderedSellerPoints,
   sellerPricePointsFromGroup,
   summarizeSellerPrices,
   type PricePointSource,
@@ -23,7 +25,6 @@ export function PriceTrendModal({ group, onClose, onOpenStore, onBack }: { group
   const client = getSupabaseBrowserClient();
   const initialPoints = useMemo(() => sellerPricePointsFromGroup(group), [group]);
   const [points, setPoints] = useState<TrendPoint[]>(initialPoints);
-  const [selectedSeller, setSelectedSeller] = useState(group.latest.storeLabel);
   const [loading, setLoading] = useState(Boolean(client && group.officialProduct));
   const initialMessage = group.latest.catalogNamespace === "public-price"
     ? `${group.latest.storeLabel}에서 공개한 정확한 상품의 가격 관측입니다. 개인 구매 기록과 합산하지 않습니다.`
@@ -34,7 +35,6 @@ export function PriceTrendModal({ group, onClose, onOpenStore, onBack }: { group
 
   useEffect(() => {
     setPoints(initialPoints);
-    setSelectedSeller(group.latest.storeLabel);
     setLoading(Boolean(client && group.officialProduct));
     setMessage(initialMessage);
   }, [client, group, initialPoints, initialMessage]);
@@ -67,20 +67,25 @@ export function PriceTrendModal({ group, onClose, onOpenStore, onBack }: { group
       }
       const { data, error } = await client
         .from("price_observations")
-        .select("location_label,observed_at,unit_price_krw")
+        .select("location_label,observed_at,unit_price_krw,store_products(store_id)")
         .eq("catalog_product_id", mapping.catalog_product_id)
         .order("observed_at", { ascending: true });
       if (!active) return;
       if (error) {
         setMessage("저장된 가격 관측을 불러오지 못했습니다.");
       } else {
-        setPoints((current) => mergeTrendPoints(current, (data ?? []).map((row) => ({
-          sellerLabel: row.location_label ?? "판매처 미상",
-          observedAt: row.observed_at,
-          priceKrw: row.unit_price_krw,
-          confidence: null,
-          source: "stored",
-        }))));
+        const storedPoints = (data ?? []).map((row): TrendPoint => {
+          const product = Array.isArray(row.store_products) ? row.store_products[0] : row.store_products;
+          return {
+            sellerKey: product?.store_id ? `store:${product.store_id}` : undefined,
+            sellerLabel: row.location_label ?? "판매처 미상",
+            observedAt: row.observed_at,
+            priceKrw: row.unit_price_krw,
+            confidence: null,
+            source: "stored",
+          };
+        });
+        setPoints((current) => mergeTrendPoints(current, storedPoints));
       }
       setLoading(false);
     }
@@ -89,18 +94,10 @@ export function PriceTrendModal({ group, onClose, onOpenStore, onBack }: { group
   }, [client, group]);
 
   const sellerSummaries = useMemo(() => summarizeSellerPrices(points), [points]);
-  useEffect(() => {
-    if (sellerSummaries.length > 0 && !sellerSummaries.some((summary) => summary.sellerLabel === selectedSeller)) {
-      setSelectedSeller(sellerSummaries[0].sellerLabel);
-    }
-  }, [selectedSeller, sellerSummaries]);
-
-  const selectedSummary = sellerSummaries.find((summary) => summary.sellerLabel === selectedSeller) ?? sellerSummaries[0] ?? null;
+  const selectedSummary = sellerSummaries.find((summary) => summary.sellerKey === group.sellerKey) ?? sellerSummaries[0] ?? null;
   const ordered = useMemo(
-    () => points
-      .filter((point) => point.sellerLabel === selectedSummary?.sellerLabel)
-      .sort((left, right) => left.observedAt.localeCompare(right.observedAt)),
-    [points, selectedSummary?.sellerLabel],
+    () => selectedSummary ? orderedSellerPoints(points, selectedSummary.sellerKey) : [],
+    [points, selectedSummary],
   );
   const changes = calculateTrendChanges(ordered);
   const title = group.officialProduct?.officialName ?? group.productName;
@@ -154,11 +151,6 @@ export function PriceTrendModal({ group, onClose, onOpenStore, onBack }: { group
       </section>}
     </section>
   </div>;
-}
-
-function mergeTrendPoints(local: TrendPoint[], remote: TrendPoint[]) {
-  const seen = new Set(local.map((point) => `${point.sellerLabel}:${point.observedAt}:${point.priceKrw}`));
-  return [...local, ...remote.filter((point) => !seen.has(`${point.sellerLabel}:${point.observedAt}:${point.priceKrw}`))];
 }
 
 function calculateTrendChanges(points: TrendPoint[]) {

@@ -1,9 +1,27 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { priceTraceBoundaryVectors, priceTraceInboxVectors } from "../../scripts/information-inbox-vectors.mjs";
 import { canonicalInformationJson, parseInformationRecord, parseInformationRecordText, type InformationOwner } from "./information-record";
 
 const cases = JSON.parse(readFileSync(new URL("../../contracts/information-record.v1.cases.json", import.meta.url), "utf8"));
 const rawCases = JSON.parse(readFileSync(new URL("../../contracts/information-record.v1.raw-cases.json", import.meta.url), "utf8"));
+const sample = cases.accepted.find((entry: { record: { owner_app: string } }) => entry.record.owner_app === "pricetrace").record;
+
+describe("information-record.v1 PriceTrace receiving boundary", () => {
+  const vectors = [...priceTraceInboxVectors(cases, rawCases), ...priceTraceBoundaryVectors(sample)];
+  for (const { name, text, expected } of vectors) it(`${expected} · ${name}`, () => {
+    const parse = () => parseInformationRecordText(text, "pricetrace");
+    if (expected === "accept") {
+      expect(parse().owner_app).toBe("pricetrace");
+    } else if (expected === "foreign-owner") {
+      expect(parse).toThrow("pricetrace 소유 정보만");
+    } else if (expected === "duplicate-key") {
+      expect(parse).toThrow("중복된 키");
+    } else {
+      expect(parse).toThrow();
+    }
+  });
+});
 
 describe("information-record.v1 conformance", () => {
   for (const entry of rawCases.accepted) it(`accepts raw ${entry.name}`, () => {
@@ -30,8 +48,7 @@ describe("information-record.v1 conformance", () => {
     expect(() => parseInformationRecordText(" ".repeat(1048577), "pricetrace")).toThrow("1 MiB");
   });
   it("validates arbitrary JSON numbers without requiring machine-number precision", () => {
-    const fixture = cases.accepted.find((entry: { record: { owner_app: string } }) => entry.record.owner_app === "pricetrace").record;
-    const text = JSON.stringify(fixture).replace('"nested":[', '"huge":90071992547409931234567890,"outsideNumeric":1e999999,"nested":[');
+    const text = JSON.stringify(sample).replace('"nested":[', '"huge":90071992547409931234567890,"outsideNumeric":1e999999,"nested":[');
     expect(() => parseInformationRecordText(text, "pricetrace")).not.toThrow();
     // The receiver exports text, not this parsed display projection.
     expect(text).toContain("90071992547409931234567890");

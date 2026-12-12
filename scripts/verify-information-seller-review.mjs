@@ -43,7 +43,7 @@ export async function verifyInformationSellerReview(db, root) {
  await db.exec('begin');
  try {
   await db.query("update auth.users set raw_app_meta_data=$2::jsonb where id=$1",[owner,JSON.stringify({role:'admin'})]);
-  await db.exec("insert into public.standard_products(id,purchase_type,canonical_name,verification_status,category_id) values('96000000-0000-4000-8000-000000000001','retail_product','Hosted smoke fixture','verified',(select id from public.catalog_categories where purchase_type='retail_product' limit 1))");
+  await db.exec("insert into public.standard_products(id,purchase_type,canonical_name,verification_status,category_id) values('96000000-0000-4000-8000-000000000001','retail_product','Hosted smoke fixture','verified',(select id from public.catalog_categories where purchase_type='retail_product' and slug='coffee-tea'))");
   await db.exec("insert into public.catalog_products(id,standard_product_id,purchase_type,canonical_name,verification_status,specification_status,content_amount,content_unit,package_count,reference_unit,listing_reference_url) values('96000000-0000-4000-8000-000000000002','96000000-0000-4000-8000-000000000001','retail_product','Hosted smoke package','verified','verified',40,'g',1,100,'https://example.test/smoke')");
   const result=await db.exec(readFileSync(`${root}/supabase/tests/information_projection_hosted_rollback.sql`,'utf8').replace(/^begin;\r?$/m,''));
   assert.equal(result.at(-1).rows[0].result,'INFORMATION_SELLER_TO_NATIVE_PUBLIC_PRICE_ROLLBACK_PASS');

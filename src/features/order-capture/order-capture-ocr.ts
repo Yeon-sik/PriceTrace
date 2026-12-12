@@ -57,12 +57,11 @@ export async function recognizeOrderCaptureFiles({
     const captureHashes: string[] = [];
     for (const [index, file] of files.entries()) {
       if (signal?.aborted) throw new DOMException("OCR cancelled", "AbortError");
+      const hash = await hashOrderCaptureFile(file);
+      if (captureHashes.includes(hash)) continue;
       activeFileIndex = index;
       onProgress?.({ fileIndex: index, fileCount: files.length, progress: 0, status: "recognizing" });
-      const [hash, recognition] = await Promise.all([
-        hashOrderCaptureFile(file),
-        worker.recognize(file),
-      ]);
+      const recognition = await worker.recognize(file);
       captureHashes.push(hash);
       extractions.push(parseOrderCaptureText(recognition.data.text));
     }

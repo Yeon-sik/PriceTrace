@@ -15,7 +15,7 @@ export async function verifyInformationProjection(db, root) {
   const rejects = async (action, predicate) => { await db.exec("savepoint expected_failure"); try { await assert.rejects(action,predicate); } finally { await db.exec("rollback to savepoint expected_failure; release savepoint expected_failure"); } };
   await db.exec("begin");
   try {
-    await db.query("insert into public.standard_products(id,purchase_type,canonical_name,verification_status,category_id) values($1,'retail_product','Projection fixture','verified',(select id from public.catalog_categories where purchase_type='retail_product' limit 1))",[standard]);
+    await db.query("insert into public.standard_products(id,purchase_type,canonical_name,verification_status,category_id) values($1,'retail_product','Projection fixture','verified',(select id from public.catalog_categories where purchase_type='retail_product' and slug='coffee-tea'))",[standard]);
     await db.query("insert into public.catalog_products(id,standard_product_id,purchase_type,canonical_name,verification_status,specification_status,content_amount,content_unit,package_count,reference_unit,listing_reference_url) values($1,$2,'retail_product','Exact fixture package','verified','verified',40,'g',1,100,'https://example.test/projection')",[product,standard]);
     await db.query("insert into public.price_observation_sources(id,source_namespace,source_store_code,display_name,review_status) values($1,'projection-test','store-1','Exact fixture store','verified')",[store]);
     const nativeBefore=(await db.query("select count(*)::int count from public.price_observations")).rows[0].count;

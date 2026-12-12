@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   SanitizedOrderCaptureSchema,
   orderCaptureReviewIssues,
@@ -89,36 +89,43 @@ export function OrderCapturePage({
   const [requestingItemId, setRequestingItemId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [storageError, setStorageError] = useState("");
+  const requestGeneration = useRef(0);
 
   useEffect(() => {
-    setSavedCaptures(localRepository.load());
+    try {
+      setSavedCaptures(localRepository.load());
+    } catch (reason) {
+      setStorageError(reason instanceof Error ? reason.message : "이 기기의 주문 기록을 불러오지 못했습니다.");
+    }
   }, [localRepository]);
-
-  const clearPreviews = useCallback(() => {
-    setPreviews((current) => {
-      current.forEach((preview) => URL.revokeObjectURL(preview.url));
-      return [];
-    });
-  }, []);
 
   useEffect(() => () => {
     previews.forEach((preview) => URL.revokeObjectURL(preview.url));
   }, [previews]);
 
-  useEffect(() => {
+  // Invalidate remote results before paint, without clearing an unsaved local order on login.
+  useLayoutEffect(() => {
     let active = true;
+    setRequests([]);
+    setCandidateState({});
+    setRequestingItemId(null);
+    setNotice("");
+    setError("");
     const client = getSupabaseBrowserClient();
-    if (!client) return () => { active = false; };
-    void client.auth.getUser().then(async ({ data }) => {
-      if (!data.user) return;
-      try {
-        const loaded = await new OrderProductLinkRequestRepository(client).loadMine();
-        if (active) setRequests(loaded);
-      } catch {
-        if (active) setRequests([]);
-      }
-    });
-    return () => { active = false; };
+    if (client) {
+      void new OrderProductLinkRequestRepository(client).loadMine().then(loaded => {
+        if (!active) return;
+        // Preserve any submissions that finished while the initial list was in flight.
+        setRequests(current => [...current, ...loaded.filter(row => !current.some(r => r.id === row.id))]);
+      }).catch(() => {
+        // Guest mode and unavailable remote history leave local review usable.
+      });
+    }
+    return () => {
+      active = false;
+      requestGeneration.current += 1;
+    };
   }, [authRevision]);
 
   const reviewIssues = useMemo(
@@ -126,18 +133,39 @@ export function OrderCapturePage({
     [capture],
   );
 
-  function selectFiles(selected: File[]) {
-    clearPreviews();
-    const next = selected.slice(0, 20);
-    setFiles(next);
-    setPreviews(next.map((file) => ({ name: file.name, url: URL.createObjectURL(file) })));
-    setError(selected.length > 20 ? "한 번에 최대 20장까지만 처리합니다." : "");
+  function replaceCapture(next: SanitizedOrderCapture | null) {
+    requestGeneration.current += 1;
+    setCapture(next);
+    setRequestingItemId(null);
+    setCandidateState({});
+    setError("");
     setNotice("");
   }
 
+  function selectFiles(selected: File[]) {
+    if (selected.length === 0) return;
+    if (selected.length > 20) {
+      setError("주문이 일부만 처리되지 않도록 한 번에 20장 이하로 선택하세요.");
+      return;
+    }
+    replaceCapture(null);
+    setFiles(selected);
+    setPreviews(selected.map((file) => ({ name: file.name, url: URL.createObjectURL(file) })));
+  }
+
   function releaseSourceImages() {
-    clearPreviews();
+    setPreviews([]);
     setFiles([]);
+  }
+
+  function deleteSavedCapture(id: string) {
+    try {
+      setSavedCaptures(localRepository.remove(id));
+      setStorageError("");
+      if (capture?.id === id) replaceCapture(null);
+    } catch (reason) {
+      setStorageError(reason instanceof Error ? reason.message : "이 기기의 주문 기록을 삭제하지 못했습니다.");
+    }
   }
 
   async function runOcr() {
@@ -146,9 +174,7 @@ export function OrderCapturePage({
       return;
     }
     setLoading(true);
-    setError("");
-    setNotice("");
-    setCandidateState({});
+    replaceCapture(null);
     try {
       const result = await recognizeOrderCaptureFiles({ files, onProgress: setProgress });
       setCapture(result);
@@ -162,7 +188,7 @@ export function OrderCapturePage({
   }
 
   function updateCapture(updater: (current: SanitizedOrderCapture) => SanitizedOrderCapture) {
-    setCapture((current) => current ? updater(current) : current);
+    setCapture((current) => current ? { ...updater(current), state: "draft" } : current);
     setNotice("");
   }
 
@@ -173,23 +199,40 @@ export function OrderCapturePage({
     }));
   }
 
+  function clearCandidateSearches() {
+    requestGeneration.current += 1;
+    setCandidateState({});
+  }
+
+  function editProduct(itemId: string, fields: Partial<Pick<OrderCaptureItem,
+    "name" | "optionText" | "sourceLabel" | "sellerLabel" | "sourceProductCode">>) {
+    clearCandidateSearches();
+    updateItem(itemId, item => ({
+      ...item,
+      ...fields,
+      link: { state: "unlinked", standardProductId: null, catalogProductId: null, requestId: null },
+    }));
+  }
+
   function saveLocally() {
     if (!capture) return;
     setError("");
     try {
       const reviewed = reviewOrderCapture(SanitizedOrderCaptureSchema.parse(capture));
       setSavedCaptures(localRepository.upsert(reviewed));
+      setStorageError("");
       setCapture(reviewed);
       releaseSourceImages();
       setNotice(reviewed.state === "verified"
         ? "확인된 주문을 이 기기의 로컬 저장소에 저장했습니다."
-        : "누락 항목을 유지한 채 부분 확인 주문으로 로컬 저장했습니다.");
+        : "확인이 필요한 항목을 남겨 두고 부분 확인 주문으로 저장했습니다.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "정제된 주문을 저장하지 못했습니다.");
     }
   }
 
   async function findCandidates(item: OrderCaptureItem) {
+    const generation = requestGeneration.current;
     const client = getSupabaseBrowserClient();
     if (!client) {
       setCandidateState((current) => ({
@@ -204,6 +247,7 @@ export function OrderCapturePage({
     }));
     try {
       const result = await new ProductReadRepository(client).read({ query: item.name, limit: 5 });
+      if (generation !== requestGeneration.current) return;
       const candidates = orderCaptureCatalogCandidates({
         products: result.products,
         sourceLabel: item.sourceLabel ?? "",
@@ -226,6 +270,7 @@ export function OrderCapturePage({
         }));
       }
     } catch (reason) {
+      if (generation !== requestGeneration.current) return;
       setCandidateState((current) => ({
         ...current,
         [item.id]: {
@@ -268,16 +313,19 @@ export function OrderCapturePage({
       setError("Supabase 연결이 없어 관리자 요청을 보낼 수 없습니다.");
       return;
     }
-    const { data } = await client.auth.getUser();
-    if (!data.user) {
-      onRequireAuth();
-      setError("관리자 검토 요청은 로그인 후 보낼 수 있습니다.");
-      return;
-    }
-
+    clearCandidateSearches();
+    const generation = requestGeneration.current;
     setRequestingItemId(item.id);
     setError("");
+    setNotice("");
     try {
+      const { data } = await client.auth.getUser();
+      if (generation !== requestGeneration.current) return;
+      if (!data.user) {
+        onRequireAuth();
+        setError("관리자 검토 요청은 로그인 후 보낼 수 있습니다.");
+        return;
+      }
       const input = await buildOrderProductLinkRequestInput({
         requestKind: candidate ? "link_existing" : "register_new",
         platform: capture.platform,
@@ -289,7 +337,9 @@ export function OrderCapturePage({
         suggestedStandardProductId: candidate?.standardProductId ?? null,
         suggestedCatalogProductId: candidate?.catalogProductId ?? null,
       });
-      const request = await new OrderProductLinkRequestRepository(client).submit(input);
+      if (generation !== requestGeneration.current) return;
+      const request = await new OrderProductLinkRequestRepository(client).submit(input, data.user.id);
+      if (generation !== requestGeneration.current) return;
       const now = new Date().toISOString();
       const nextCapture = SanitizedOrderCaptureSchema.parse({
         ...capture,
@@ -306,15 +356,23 @@ export function OrderCapturePage({
         } : current),
       });
       setCapture(nextCapture);
-      setSavedCaptures(localRepository.upsert(nextCapture));
       setRequests((current) => [request, ...current.filter((stored) => stored.id !== request.id)]);
+      try {
+        setSavedCaptures(localRepository.upsert(nextCapture));
+        setStorageError("");
+      } catch {
+        setStorageError("관리자 요청은 접수됐지만 이 기기에 주문을 저장하지 못했습니다. 요청을 다시 보낼 필요는 없습니다.");
+        return;
+      }
       setNotice(item.sourceProductCode
         ? "상품·판매처 식별 정보만 관리자 요청함에 보냈습니다."
         : "판매처 코드가 없어 관리자가 외부 근거를 확인해야 합니다. 주문·결제 정보는 보내지 않았습니다.");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "관리자 요청을 보내지 못했습니다.");
+      if (generation === requestGeneration.current) {
+        setError(reason instanceof Error ? reason.message : "관리자 요청을 보내지 못했습니다.");
+      }
     } finally {
-      setRequestingItemId(null);
+      if (generation === requestGeneration.current) setRequestingItemId(null);
     }
   }
 
@@ -340,7 +398,10 @@ export function OrderCapturePage({
       </div>
       <label className={styles.orderFilePicker}>
         <span>이미지 선택</span>
-        <input type="file" accept="image/*" multiple disabled={loading} onChange={(event) => selectFiles([...event.target.files ?? []])} />
+        <input type="file" accept="image/*" multiple disabled={loading} onChange={(event) => {
+          selectFiles([...event.target.files ?? []]);
+          event.target.value = "";
+        }} />
       </label>
       {previews.length > 0 && <div className={styles.orderCapturePreviews}>
         {previews.map((preview) => <figure key={preview.url}><img src={preview.url} alt={`${preview.name} 주문 캡처 미리보기`} /><figcaption>{preview.name}</figcaption></figure>)}
@@ -354,9 +415,10 @@ export function OrderCapturePage({
 
     {error && <p className={styles.error} role="alert">{error}</p>}
     {notice && <p className={styles.dataNotice} role="status">{notice}</p>}
+    {requestingItemId && <p className={styles.dataNotice} role="status">관리자 검토 요청을 보내고 있습니다.</p>}
 
     {capture && <>
-      <section className={styles.orderEditor} aria-labelledby="order-editor-title">
+      <section className={styles.orderEditor} aria-labelledby="order-editor-title" inert={requestingItemId !== null}>
         <div className={styles.adminSectionHead}>
           <div><h2 id="order-editor-title">2. 추출 결과 확인</h2><p>캡처에 없는 값은 비워 두세요. 날짜·주문번호·코드를 추측해 채우지 않습니다.</p></div>
           <span className={styles.orderStateBadge}>{stateLabel(capture.state)}</span>
@@ -375,7 +437,7 @@ export function OrderCapturePage({
         {reviewIssues.length > 0 && <div className={styles.orderReviewIssues}><strong>부분 캡처로 유지되는 이유</strong><ul>{reviewIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul></div>}
       </section>
 
-      <section className={styles.orderItems} aria-labelledby="order-items-title">
+      <section className={styles.orderItems} aria-labelledby="order-items-title" inert={requestingItemId !== null}>
         <div className={styles.adminSectionHead}><div><h2 id="order-items-title">3. 주문 상품 확인·연결</h2><p>상품명 검색은 후보만 제시합니다. 정확한 판매처 코드 매핑이 없으면 자동 확정하지 않습니다.</p></div></div>
         {capture.items.length === 0 && <p className={styles.emptyState}>자동 추출된 상품이 없습니다. 더 넓은 주문 상세 캡처를 추가해 다시 시도하세요.</p>}
         {capture.items.map((item, index) => {
@@ -384,14 +446,14 @@ export function OrderCapturePage({
           return <article className={styles.orderItemCard} key={item.id}>
             <header><strong>상품 {index + 1}</strong><span>{item.confidence === "user_verified" ? "사용자 확인" : `OCR ${item.confidence}`}</span></header>
             <div className={styles.orderFieldGrid}>
-              <label className={styles.orderWideField}>상품명<input value={item.name} onChange={(event) => updateItem(item.id, (current) => ({ ...current, name: event.target.value }))} /></label>
-              <label className={styles.orderWideField}>옵션·규격<input value={item.optionText ?? ""} onChange={(event) => updateItem(item.id, (current) => ({ ...current, optionText: nullableText(event.target.value) }))} /></label>
+              <label className={styles.orderWideField}>상품명<input value={item.name} onChange={(event) => editProduct(item.id, { name: event.target.value })} /></label>
+              <label className={styles.orderWideField}>옵션·규격<input value={item.optionText ?? ""} onChange={(event) => editProduct(item.id, { optionText: nullableText(event.target.value) })} /></label>
               <label>수량<input inputMode="numeric" value={item.quantity ?? ""} onChange={(event) => updateItem(item.id, (current) => ({ ...current, quantity: nullableInteger(event.target.value) }))} /></label>
               <label>개당 가격<input inputMode="numeric" value={item.unitPriceMinor ?? ""} onChange={(event) => updateItem(item.id, (current) => ({ ...current, unitPriceMinor: nullableInteger(event.target.value) }))} /></label>
               <label>상품 합계<input inputMode="numeric" value={item.lineTotalMinor ?? ""} onChange={(event) => updateItem(item.id, (current) => ({ ...current, lineTotalMinor: nullableInteger(event.target.value) }))} /></label>
-              <label>판매처 식별자<input value={item.sourceLabel ?? ""} onChange={(event) => updateItem(item.id, (current) => ({ ...current, sourceLabel: nullableText(event.target.value), link: { state: "unlinked", standardProductId: null, catalogProductId: null, requestId: null } }))} /></label>
-              <label>판매자명<input value={item.sellerLabel ?? ""} onChange={(event) => updateItem(item.id, (current) => ({ ...current, sellerLabel: nullableText(event.target.value) }))} /></label>
-              <label>판매처 상품 코드<input value={item.sourceProductCode ?? ""} onChange={(event) => updateItem(item.id, (current) => ({ ...current, sourceProductCode: nullableText(event.target.value), link: { state: "unlinked", standardProductId: null, catalogProductId: null, requestId: null } }))} /></label>
+              <label>판매처 식별자<input value={item.sourceLabel ?? ""} onChange={(event) => editProduct(item.id, { sourceLabel: nullableText(event.target.value) })} /></label>
+              <label>판매자명<input value={item.sellerLabel ?? ""} onChange={(event) => editProduct(item.id, { sellerLabel: nullableText(event.target.value) })} /></label>
+              <label>판매처 상품 코드<input value={item.sourceProductCode ?? ""} onChange={(event) => editProduct(item.id, { sourceProductCode: nullableText(event.target.value) })} /></label>
             </div>
             <div className={styles.orderCaptureActions}>
               <button type="button" className={styles.secondaryButton} onClick={() => void findCandidates(item)} disabled={candidateLoad?.loading}>{candidateLoad?.loading ? "후보 검색 중" : "표준 상품 후보 찾기"}</button>
@@ -405,7 +467,8 @@ export function OrderCapturePage({
               <small>{candidate.catalogName}{candidate.specificationText ? ` · ${candidate.specificationText}` : ""}</small>
               <div><button type="button" onClick={() => chooseCandidate(item.id, candidate)}>{candidate.exactSourceMapping ? "검증된 연결 사용" : "이 후보 선택"}</button>{!candidate.exactSourceMapping && <button type="button" className={styles.secondaryButton} onClick={() => void submitAdminRequest(item, candidate)} disabled={requestingItemId === item.id}>관리자 연결 요청</button>}</div>
             </div>)}</div> : null}
-            {item.link.state === "admin_request_pending" && <p className={styles.orderLinkState}>관리자 검토 요청 ID {item.link.requestId}</p>}
+            {item.link.state === "admin_request_pending" && requests.some(request => request.id === item.link.requestId)
+              && <p className={styles.orderLinkState}>관리자 검토 요청 ID {item.link.requestId}</p>}
           </article>;
         })}
         <div className={styles.orderSaveBar}><button type="button" onClick={saveLocally}>확인하고 로컬 저장</button><small>저장하면 현재 원본 미리보기도 메모리에서 지웁니다.</small></div>
@@ -414,9 +477,10 @@ export function OrderCapturePage({
 
     <section className={styles.orderLocalHistory} aria-labelledby="local-order-history-title">
       <div className={styles.adminSectionHead}><div><h2 id="local-order-history-title">이 기기에 저장된 주문</h2><p>정제된 주문만 최대 100건 보관합니다.</p></div></div>
-      {savedCaptures.length === 0 ? <p className={styles.emptyState}>아직 로컬 저장된 주문이 없습니다.</p> : <div>{savedCaptures.map((stored) => <article key={stored.id}>
-        <button type="button" onClick={() => setCapture(stored)}><strong>{platformLabels[stored.platform]} · {stored.items.length}개 상품</strong><span>{stored.order.orderedOn ?? "주문일 없음"} · {stateLabel(stored.state)}</span></button>
-        <button type="button" className={styles.dangerButton} onClick={() => setSavedCaptures(localRepository.remove(stored.id))}>삭제</button>
+      {storageError && <p className={styles.error} role="alert">{storageError}</p>}
+      {savedCaptures.length === 0 ? !storageError && <p className={styles.emptyState}>아직 로컬 저장된 주문이 없습니다.</p> : <div>{savedCaptures.map((stored) => <article key={stored.id}>
+        <button type="button" disabled={loading} onClick={() => { releaseSourceImages(); replaceCapture(stored); }}><strong>{platformLabels[stored.platform]} · {stored.items.length}개 상품</strong><span>{stored.order.orderedOn ?? "주문일 없음"} · {stateLabel(stored.state)}</span></button>
+        <button type="button" className={styles.dangerButton} onClick={() => deleteSavedCapture(stored.id)}>삭제</button>
       </article>)}</div>}
     </section>
 

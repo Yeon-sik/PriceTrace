@@ -148,14 +148,18 @@ function integerAmount(value: string | undefined) {
   return Number.isSafeInteger(amount) ? amount : null;
 }
 
-function amountForLabel(lines: string[], label: RegExp) {
+function amountForLabel(lines: string[], label: RegExp, field: string) {
+  const values: (number | null)[] = [];
   for (const line of lines) {
     if (!label.test(line)) continue;
     const match = line.match(/(?:₩|￦|W)?\s*([0-9][0-9,\s]*)\s*원?/i);
-    const amount = integerAmount(match?.[1]);
-    if (amount !== null) return amount;
+    values.push(integerAmount(match?.[1]));
   }
-  return null;
+  return consistentFact(field, values, null);
+}
+
+function hasVisibleOrderNumber(value: string | null): value is string {
+  return value !== null && /[\p{L}\p{N}]/u.test(value) && !/[*＊•●]/.test(value);
 }
 
 function fullKoreanDate(rawText: string, prefix?: RegExp) {
@@ -173,6 +177,7 @@ function fullKoreanDate(rawText: string, prefix?: RegExp) {
 function cleanProductName(lines: string[]) {
   return lines
     .filter((line) => !ignoredNameLine.test(line))
+    .filter((line) => !/^(?:주문\s*(?:번호|일|날짜)|order\s*(?:number|no\.?|date))/i.test(line))
     .filter((line) => !/^\d{1,2}:\d{2}$/.test(line))
     .filter((line) => !/^20\d{2}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일$/.test(line))
     .filter((line) => !/^\d{1,2}[/.]\d{1,2}(?:\([^)]+\))?\s*(?:도착)?$/.test(line))
@@ -229,6 +234,7 @@ function parseIherb(rawText: string): OrderCaptureExtraction {
     let lineTotalMinor: number | null = null;
     let blockEnd = index;
     for (let cursor = index + 1; cursor < Math.min(lines.length, index + 8); cursor += 1) {
+      if (/개당\s*가격/i.test(lines[cursor])) break;
       const quantityMatch = lines[cursor].match(/수량\s*[:：]?\s*(\d+)/i);
       const totalMatch = lines[cursor].match(/상품\s*합계\s*[:：]?\s*(?:₩|￦|W)?\s*([0-9][0-9,\s]*)/i);
       if (quantityMatch) quantity = Number(quantityMatch[1]);
@@ -240,7 +246,7 @@ function parseIherb(rawText: string): OrderCaptureExtraction {
     }
     const name = cleanProductName(lines.slice(blockStart, index));
     blockStart = blockEnd + 1;
-    if (!name) continue;
+    if (!name) throw new Error("상품명이 없는 가격 행이 있습니다. 상품명이 보이도록 다시 선택하세요.");
     extraction.items.push({
       id: `item-${extraction.items.length + 1}`,
       name,
@@ -266,24 +272,29 @@ function parseCoupang(rawText: string): OrderCaptureExtraction {
   extraction.order.status = /배송완료/i.test(rawText) ? "delivered" : "unknown";
   extraction.order.deliveredOn = fullKoreanDate(rawText, /배송완료|도착/i);
   extraction.order.currency = /원|₩|￦|\bKRW\b/i.test(rawText) ? "KRW" : null;
-  extraction.payment.itemsSubtotalMinor = amountForLabel(lines, /^상품\s*가격/i);
-  extraction.payment.shippingFeeMinor = amountForLabel(lines, /^배송비/i);
-  extraction.payment.paidAmountMinor = amountForLabel(lines, /^총\s*결제금액/i);
+  extraction.payment.itemsSubtotalMinor = amountForLabel(lines, /^상품\s*가격/i, "상품 합계");
+  extraction.payment.shippingFeeMinor = amountForLabel(lines, /^배송비/i, "배송비");
+  extraction.payment.paidAmountMinor = amountForLabel(lines, /^총\s*결제금액/i, "총 결제금액");
   extraction.payment.method = /VISA|MASTER|AMEX|카드|일시불/i.test(rawText) ? "card" : "unknown";
 
-  let lastDeliveredIndex = -1;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (/배송완료/i.test(lines[index])) lastDeliveredIndex = index;
+  const priceQuantityPattern = /([0-9][0-9,\s]*)\s*원?\s*[·•]\s*(\d+)\s*개/i;
+  let blockStart = lines.findIndex((line) => /배송완료/i.test(line)) + 1;
+  // The header can contain recipient details. Never treat it as a product name.
+  if (lines.slice(0, blockStart).some(line => priceQuantityPattern.test(line))) {
+    throw new Error("첫 배송완료 표시 앞에 상품 금액이 있습니다. 상품별로 캡처를 나눠 다시 선택하세요.");
   }
-  let blockStart = Math.max(0, lastDeliveredIndex + 1);
   for (let index = blockStart; index < lines.length; index += 1) {
-    const priceQuantity = lines[index].match(/([0-9][0-9,\s]*)\s*원?\s*[·•]\s*(\d+)\s*개/i);
+    if (/배송완료/i.test(lines[index])) {
+      blockStart = index + 1;
+      continue;
+    }
+    const priceQuantity = lines[index].match(priceQuantityPattern);
     if (!priceQuantity) continue;
     const lineTotalMinor = integerAmount(priceQuantity[1]);
     const quantity = Number(priceQuantity[2]);
     const name = cleanProductName(lines.slice(blockStart, index));
     blockStart = index + 1;
-    if (!name) continue;
+    if (!name) throw new Error("상품명이 없는 가격 행이 있습니다. 상품명이 보이도록 다시 선택하세요.");
     extraction.items.push({
       id: `item-${extraction.items.length + 1}`,
       name,
@@ -306,52 +317,98 @@ function parseCoupang(rawText: string): OrderCaptureExtraction {
 function parseGeneric(rawText: string, platform: OrderCapturePlatform): OrderCaptureExtraction {
   const extraction = baseExtraction(platform);
   const lines = linesFrom(rawText);
-  const orderNumberMatch = rawText.match(/(?:주문\s*번호|order\s*(?:number|no\.?))\s*[:#]?\s*([A-Z0-9-]{4,128})/i);
-  extraction.order.orderNumber = orderNumberMatch?.[1] ?? null;
-  extraction.order.orderedOn = fullKoreanDate(rawText, /주문\s*(?:일|날짜)|order\s*date/i);
   extraction.order.status = /배송완료|delivered/i.test(rawText) ? "delivered" : "unknown";
   extraction.order.currency = /원|₩|￦|\bKRW\b/i.test(rawText) ? "KRW" : null;
-  extraction.payment.paidAmountMinor = amountForLabel(lines, /^(?:총\s*결제금액|결제금액|order\s*total|total)/i);
+  extraction.payment.paidAmountMinor = amountForLabel(lines, /^(?:총\s*결제금액|결제금액|order\s*total|total)/i, "총 결제금액");
   return extraction;
 }
 
 export function parseOrderCaptureText(rawText: string): OrderCaptureExtraction {
   const platform = detectOrderCapturePlatform(rawText);
-  if (platform === "iherb") return parseIherb(rawText);
-  if (platform === "coupang") return parseCoupang(rawText);
-  return parseGeneric(rawText, platform);
+  const extraction = platform === "iherb" ? parseIherb(rawText)
+    : platform === "coupang" ? parseCoupang(rawText)
+    : parseGeneric(rawText, platform);
+  // A missing field must not consume a payment label or the delivery date below it.
+  const orderNumbers = rawText.matchAll(/(?:주문[ \t]*번호|order[ \t]*(?:number|no\.?))[ \t]*[:：#]?[ \t]*([A-Z0-9-]{4,128})(?=\s|$)/gi);
+  const orderDates = rawText.matchAll(/(?:주문\s*(?:일(?:자)?|날짜)|order\s*date)\s*[:：]?\s*(20\d{2}\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일)/gi);
+  extraction.order.orderNumber = consistentFact("주문번호", Array.from(orderNumbers, match => match[1]).filter(hasVisibleOrderNumber), null);
+  extraction.order.orderedOn = consistentFact("주문일", Array.from(orderDates, match => fullKoreanDate(match[1])), null);
+  return extraction;
+}
+
+function consistentFact<T>(label: string, values: T[], missing: T): T {
+  const known = new Set(values);
+  known.delete(missing);
+  if (known.size > 1) {
+    throw new Error(`캡처에서 서로 다른 ${label} 값이 확인됐습니다. 주문별로 나눠 다시 선택하세요.`);
+  }
+  return known.values().next().value ?? missing;
+}
+
+function sumLineTotals(items: OrderCaptureItem[]) {
+  let total = 0;
+  for (const item of items) {
+    if (item.lineTotalMinor === null) return null;
+    total += item.lineTotalMinor;
+  }
+  return total;
+}
+
+function mergeCaptureItems(extractions: OrderCaptureExtraction[], subtotal: number | null) {
+  const all = extractions.flatMap((extraction) => extraction.items);
+  // A single screenshot can contain several genuine, identical purchase lines.
+  // Across screenshots, count occurrences per image before testing any overlap.
+  const maxOccurrences = new Map<string, number>();
+  const minimumRows: OrderCaptureItem[] = [];
+  let ambiguousAmount = false;
+  for (const { items } of extractions) {
+    const occurrences = new Map<string, number>();
+    for (const item of items) {
+      const key = JSON.stringify([item.name, item.optionText, item.sourceLabel, item.sellerLabel,
+        item.sourceProductCode, item.quantity, item.unitPriceMinor, item.lineTotalMinor, item.link]);
+      const count = (occurrences.get(key) ?? 0) + 1;
+      occurrences.set(key, count);
+      if (count > (maxOccurrences.get(key) ?? 0)) {
+        minimumRows.push(item);
+        maxOccurrences.set(key, count);
+      } else if (item.lineTotalMinor === null || item.lineTotalMinor === 0) {
+        ambiguousAmount = true;
+      }
+    }
+  }
+  if (minimumRows.length === all.length) return all;
+  // Only a positive, known overlap can be disambiguated by an explicit subtotal.
+  // A paid amount may also contain shipping or discounts.
+  if (!ambiguousAmount && subtotal !== null) {
+    if (sumLineTotals(all) === subtotal) return all;
+    if (sumLineTotals(minimumRows) === subtotal) return minimumRows;
+  }
+  throw new Error("캡처 간 상품이 겹칩니다. 상품 합계가 보이도록 선택하거나 겹치지 않는 캡처를 사용하세요.");
 }
 
 export function mergeOrderCaptureExtractions(extractions: OrderCaptureExtraction[]) {
-  if (extractions.length === 0) return baseExtraction("unknown");
-  const platform = extractions.find((item) => item.platform !== "unknown")?.platform ?? "unknown";
-  const samePlatform = extractions.filter((item) => item.platform === platform || item.platform === "unknown");
-  const firstValue = <T,>(values: (T | null)[]) => values.find((value): value is T => value !== null) ?? null;
-  const itemKeys = new Set<string>();
-  const items = samePlatform.flatMap((extraction) => extraction.items).filter((item) => {
-    const key = [item.name, item.quantity, item.lineTotalMinor].join("\u0000").toLocaleLowerCase("ko-KR");
-    if (itemKeys.has(key)) return false;
-    itemKeys.add(key);
-    return true;
-  }).map((item, index) => ({ ...item, id: `item-${index + 1}` }));
+  const platform = consistentFact("플랫폼", extractions.map((item) => item.platform), "unknown");
+  const order = {
+    orderNumber: consistentFact("주문번호", extractions.map((item) => item.order.orderNumber), null),
+    orderedOn: consistentFact("주문일", extractions.map((item) => item.order.orderedOn), null),
+    deliveredOn: consistentFact("배송완료일", extractions.map((item) => item.order.deliveredOn), null),
+    status: consistentFact("주문 상태", extractions.map((item) => item.order.status), "unknown"),
+    currency: consistentFact("통화", extractions.map((item) => item.order.currency), null),
+  };
+  const payment = {
+    itemsSubtotalMinor: consistentFact("상품 합계", extractions.map((item) => item.payment.itemsSubtotalMinor), null),
+    shippingFeeMinor: consistentFact("배송비", extractions.map((item) => item.payment.shippingFeeMinor), null),
+    discountMinor: consistentFact("할인", extractions.map((item) => item.payment.discountMinor), null),
+    paidAmountMinor: consistentFact("총 결제금액", extractions.map((item) => item.payment.paidAmountMinor), null),
+    method: consistentFact("결제수단", extractions.map((item) => item.payment.method), "unknown"),
+  };
+  const items = mergeCaptureItems(extractions, payment.itemsSubtotalMinor);
 
   return {
     platform,
-    order: {
-      orderNumber: firstValue(samePlatform.map((item) => item.order.orderNumber)),
-      orderedOn: firstValue(samePlatform.map((item) => item.order.orderedOn)),
-      deliveredOn: firstValue(samePlatform.map((item) => item.order.deliveredOn)),
-      status: samePlatform.find((item) => item.order.status !== "unknown")?.order.status ?? "unknown",
-      currency: firstValue(samePlatform.map((item) => item.order.currency)),
-    },
-    payment: {
-      itemsSubtotalMinor: firstValue(samePlatform.map((item) => item.payment.itemsSubtotalMinor)),
-      shippingFeeMinor: firstValue(samePlatform.map((item) => item.payment.shippingFeeMinor)),
-      discountMinor: firstValue(samePlatform.map((item) => item.payment.discountMinor)),
-      paidAmountMinor: firstValue(samePlatform.map((item) => item.payment.paidAmountMinor)),
-      method: samePlatform.find((item) => item.payment.method !== "unknown")?.payment.method ?? "unknown",
-    },
-    items,
+    order,
+    payment,
+    items: items.map((item, index) => ({ ...item, id: `item-${index + 1}` })),
   } satisfies OrderCaptureExtraction;
 }
 
@@ -394,12 +451,31 @@ export function buildSanitizedOrderCapture({
 export function orderCaptureReviewIssues(capture: SanitizedOrderCapture) {
   const issues: string[] = [];
   if (capture.platform === "unknown") issues.push("주문 플랫폼을 확인하세요.");
-  if (capture.order.orderNumber === null) issues.push("주문번호가 보이지 않습니다.");
+  if (!hasVisibleOrderNumber(capture.order.orderNumber)) issues.push("주문번호가 보이지 않습니다.");
   if (capture.order.orderedOn === null) issues.push("주문일이 보이지 않습니다.");
   if (capture.payment.paidAmountMinor === null) issues.push("총 결제금액이 보이지 않습니다.");
   if (capture.items.length === 0) issues.push("추출된 상품이 없습니다.");
   if (capture.items.some((item) => item.quantity === null || item.lineTotalMinor === null)) {
     issues.push("수량 또는 상품금액이 누락된 상품이 있습니다.");
+  }
+  if (capture.items.some(({ quantity, unitPriceMinor, lineTotalMinor }) =>
+    quantity !== null && unitPriceMinor !== null && lineTotalMinor !== null
+    && quantity * unitPriceMinor !== lineTotalMinor)) {
+    issues.push("수량과 개당 가격을 곱한 값이 상품금액과 다릅니다.");
+  }
+  const { itemsSubtotalMinor, shippingFeeMinor, discountMinor, paidAmountMinor } = capture.payment;
+  const total = capture.items.length ? sumLineTotals(capture.items) : null;
+  if (total !== null && itemsSubtotalMinor !== null && total !== itemsSubtotalMinor) {
+    issues.push("상품별 금액을 더한 값이 상품 합계와 다릅니다.");
+  }
+  const subtotal = itemsSubtotalMinor ?? total;
+  if (subtotal !== null && paidAmountMinor !== null) {
+    let expectedPayment = subtotal;
+    if (shippingFeeMinor !== null) expectedPayment += shippingFeeMinor;
+    if (discountMinor !== null) expectedPayment -= discountMinor;
+    if (expectedPayment !== paidAmountMinor) {
+      issues.push("상품 합계와 확인된 배송비·할인으로 총 결제금액을 확인할 수 없습니다.");
+    }
   }
   return issues;
 }
